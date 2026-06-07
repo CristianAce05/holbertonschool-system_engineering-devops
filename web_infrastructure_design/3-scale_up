@@ -1,0 +1,109 @@
+SCALE UP
+=========
+
+INFRASTRUCTURE DESIGN
+----------------------
+
+User → Internet (HTTPS)
+              ↓
+   ┌──────────────────────┐
+   │  HAProxy Cluster     │  ← HAProxy LB 1 + HAProxy LB 2 (active-active cluster)
+   └──────────────────────┘
+              ↓
+   ┌──────────┬──────────┐
+   ↓          ↓          ↓
+Web Server  App Server  Database Server
+[ Nginx ]   [ App ]     [ MySQL ]
+(Server 1)  (Server 2)  (Server 3)
+
+
+FULL COMPONENT BREAKDOWN
+-------------------------
+
+HAProxy Load Balancer 1  (existing)
+HAProxy Load Balancer 2  (new, clustered with LB 1)
+
+Server 1 — Web Server only       (Nginx)
+Server 2 — Application Server only
+Server 3 — Database only         (MySQL)
+Server 4 — new server (hosts the second HAProxy node or an additional tier)
+
+
+ADDITIONAL ELEMENTS AND REASONS
+---------------------------------
+
+1 Additional Server (Server 4 / second infrastructure node):
+  The extra server is added to support the growth of the infrastructure without
+  overloading existing machines. By having a dedicated host for each concern
+  (web, application, database), each server can be sized, tuned, and scaled
+  independently. The fourth server also provides the physical host for the
+  second HAProxy load balancer node, which is required to form a high-availability
+  cluster. Without a separate machine for the second LB node, the load balancer
+  itself would remain a single point of failure.
+
+Second HAProxy Load Balancer (clustered with the first):
+  A single HAProxy instance is a single point of failure — if it crashes, all
+  traffic is dropped regardless of the health of the backend servers. By running
+  two HAProxy instances configured as a cluster (using Keepalived or a similar
+  VRRP-based mechanism), a virtual IP (VIP) is shared between them. The primary
+  LB holds the VIP and handles traffic; if it fails, the secondary LB takes over
+  the VIP automatically within seconds. This gives the load-balancing tier the
+  same redundancy that the backend servers already have.
+
+Dedicated Web Server (Nginx on its own server):
+  Previously, Nginx shared a host with the application server and database,
+  causing resource contention. Isolating Nginx to its own server means it has
+  dedicated CPU and RAM for handling SSL termination, serving static assets,
+  managing keep-alive connections, and proxying requests. It can be tuned
+  specifically for high connection concurrency without affecting application or
+  database performance.
+
+Dedicated Application Server:
+  The application server executes business logic, which is CPU- and
+  memory-intensive during request processing. Running it on a dedicated host
+  prevents database I/O or web-layer connection handling from consuming the
+  resources it needs. It also allows the application tier to be scaled
+  horizontally (adding more application servers behind the load balancer)
+  independently of the web or database tiers.
+
+Dedicated Database Server (MySQL):
+  Databases are the most sensitive component in terms of disk I/O, memory
+  (buffer pool), and data integrity. Isolating MySQL to its own server ensures:
+  - No competing processes consume its RAM or IOPS.
+  - Storage can be optimized independently (fast NVMe SSDs, RAID).
+  - Security policies (firewall rules, access controls) can be applied more
+    strictly since no other service runs on the same host.
+  - The database can be scaled vertically (larger instance) or evolved into a
+    cluster (Primary + Replicas, Galera) without restructuring the other tiers.
+
+
+APPLICATION SERVER vs WEB SERVER
+----------------------------------
+
+Web Server (Nginx):
+  Handles the HTTP/HTTPS protocol layer. Its responsibilities are:
+  - Accepting and managing client TCP connections.
+  - Serving static files (HTML, CSS, JS, images) directly from disk.
+  - Terminating SSL/TLS.
+  - Forwarding dynamic requests to the application server via a protocol such
+    as HTTP reverse proxy or FastCGI.
+  - Rate limiting, access logging, and request routing.
+
+  A web server does not execute application business logic. It is optimized for
+  high concurrency I/O, not computation.
+
+Application Server:
+  Executes the application's business logic in response to requests forwarded
+  by the web server. Its responsibilities are:
+  - Running the server-side code (Python/Django, Ruby/Rails, Node.js, PHP, etc.).
+  - Processing form submissions, API requests, and user sessions.
+  - Querying the database and transforming results into responses.
+  - Enforcing business rules (authentication, authorization, data validation).
+
+  An application server is optimized for computational throughput and framework
+  execution, not raw connection handling.
+
+Key distinction:
+  The web server is the gatekeeper for network traffic; the application server
+  is the engine for business logic. Separating them allows each to be scaled,
+  secured, and optimized for its specific workload independently.
