@@ -1,0 +1,134 @@
+DISTRIBUTED WEB INFRASTRUCTURE
+================================
+
+INFRASTRUCTURE DESIGN
+----------------------
+
+User → Internet → HAProxy Load Balancer
+                        ↓
+          ┌─────────────┴─────────────┐
+          ↓                           ↓
+      Server 1                    Server 2
+  [ Nginx (Web Server) ]      [ Nginx (Web Server) ]
+         ↓                              ↓
+  [ Application Server ]      [ Application Server ]
+         ↓                              ↓
+  [ Application Files ]       [ Application Files ]
+         ↓                              ↓
+  [ MySQL Primary (Master) ] ←→ [ MySQL Replica (Slave) ]
+
+
+ADDITIONAL ELEMENTS AND REASONS
+---------------------------------
+
+Load Balancer (HAProxy):
+  Added to distribute incoming HTTP/HTTPS traffic across the two servers. This
+  prevents a single server from being overwhelmed, improves availability, and
+  eliminates the single point of failure at the web/application tier. If one
+  server goes down, HAProxy routes all traffic to the remaining healthy server.
+
+Server 2 (second web + application server):
+  Added to provide redundancy and horizontal scalability. With two servers
+  behind the load balancer, the system can handle more concurrent requests and
+  survive the failure of one node without complete downtime.
+
+MySQL Replica (Slave) node:
+  Added to provide database redundancy and read scalability. The Primary handles
+  all write operations; the Replica continuously syncs from the Primary and can
+  serve read queries, reducing load on the Primary node.
+
+
+LOAD BALANCER CONFIGURATION
+-----------------------------
+
+Distribution Algorithm: Round Robin
+
+How it works:
+  HAProxy routes each new incoming request to the next server in a rotating
+  sequence. Request 1 goes to Server 1, request 2 goes to Server 2, request 3
+  goes back to Server 1, and so on. Each server receives an approximately equal
+  number of requests over time. This is effective when both servers have similar
+  hardware capacity and request processing times are roughly equal.
+
+
+ACTIVE-ACTIVE vs ACTIVE-PASSIVE
+---------------------------------
+
+This setup uses Active-Active.
+
+Active-Active:
+  Both servers are running and handling live traffic simultaneously. The load
+  balancer distributes requests between them at all times. Both nodes are
+  "active" participants. This maximizes resource utilization and throughput.
+
+Active-Passive:
+  Only one server (the active node) handles traffic at any given time. The
+  second server (the passive node) stays on standby and only takes over if the
+  active node fails. Resources on the passive node are idle during normal
+  operation. This provides failover but not load distribution.
+
+Difference:
+  Active-Active improves performance and utilizes both servers continuously.
+  Active-Passive wastes the standby server's resources but provides a clean
+  failover with no shared-load complexity.
+
+
+HOW A PRIMARY-REPLICA (MASTER-SLAVE) DATABASE CLUSTER WORKS
+-------------------------------------------------------------
+
+The Primary node accepts all write operations (INSERT, UPDATE, DELETE) from the
+application. Every change made to the Primary is recorded in a binary log. The
+Replica node continuously reads that binary log and replays the same operations
+on its own copy of the data, keeping itself in sync with the Primary.
+
+Read queries can be directed to the Replica to offload the Primary. However,
+writes must always go to the Primary to maintain data consistency.
+
+If the Primary fails, the Replica can be manually (or automatically) promoted to
+become the new Primary, minimizing data loss and downtime.
+
+
+PRIMARY NODE vs REPLICA NODE (APPLICATION PERSPECTIVE)
+-------------------------------------------------------
+
+Primary node:
+  The application sends all write operations (creating users, saving posts,
+  updating records) to the Primary. It is the authoritative source of truth for
+  the current state of the data.
+
+Replica node:
+  The application can direct read-only queries (fetching content, searching
+  records) to the Replica. It holds a copy of the data that may be slightly
+  behind the Primary due to replication lag. The Replica cannot process write
+  operations in a standard master-slave setup.
+
+
+ISSUES WITH THIS INFRASTRUCTURE
+---------------------------------
+
+1. Single Points of Failure (SPOF)
+
+   - The HAProxy load balancer itself is a SPOF. If it goes down, no traffic
+     reaches either server regardless of their health.
+   - The MySQL Primary node is a SPOF for write operations. If it fails, no
+     data can be written until the Replica is promoted to Primary.
+
+2. Security Issues
+
+   - No firewall: All ports on all servers are potentially exposed to the
+     internet. An attacker can attempt to connect directly to the database port,
+     application server, or internal services without any network-level
+     filtering.
+   - No HTTPS: Traffic between users and the load balancer is unencrypted over
+     HTTP. This exposes user data (credentials, session tokens, personal
+     information) to interception via man-in-the-middle attacks.
+
+3. No Monitoring
+
+   There is no monitoring system in place. This means:
+   - Server resource exhaustion (CPU, RAM, disk) goes undetected until failure.
+   - Application errors and downtime are not alerted on.
+   - There is no visibility into traffic patterns, slow queries, or security
+     incidents.
+   - Issues are discovered reactively (by users reporting problems) rather than
+     proactively.
