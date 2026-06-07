@@ -1,0 +1,88 @@
+SIMPLE WEB STACK
+================
+
+INFRASTRUCTURE DESIGN
+----------------------
+
+User → Internet → DNS Resolution (foobar.com → 8.8.8.8) → Server (IP: 8.8.8.8)
+
+Server contains:
+  [ Nginx (Web Server) ]
+       ↓
+  [ Application Server ]
+       ↓
+  [ Application Files (Code Base) ]
+       ↓
+  [ MySQL (Database) ]
+
+
+SCENARIO
+--------
+A user opens their browser and types www.foobar.com. The browser sends a DNS
+query to resolve the domain name. The DNS record for www.foobar.com is an A
+record pointing to IP address 8.8.8.8. The browser then sends an HTTP/HTTPS
+request to 8.8.8.8. The single server at that IP handles the entire request
+through its stack and returns the response to the user.
+
+
+COMPONENT EXPLANATIONS
+-----------------------
+
+What is a server?
+  A server is a physical or virtual machine that provides services or resources
+  to other computers (clients) over a network. In this case, it is a computer
+  running at IP 8.8.8.8 that hosts all the components needed to serve the
+  website.
+
+What is the role of the domain name?
+  A domain name (foobar.com) is a human-readable alias for an IP address. It
+  allows users to access a website using a memorable name instead of a numeric
+  IP address. DNS translates the domain name into the server's IP address.
+
+What type of DNS record is "www" in www.foobar.com?
+  The "www" in www.foobar.com is an A record (Address record). It maps the
+  hostname www.foobar.com to the IPv4 address 8.8.8.8.
+
+What is the role of the web server?
+  The web server (Nginx) handles incoming HTTP/HTTPS requests from clients. It
+  serves static content directly (HTML, CSS, images) and forwards dynamic
+  requests to the application server. It also manages connections, SSL
+  termination, and can act as a reverse proxy.
+
+What is the role of the application server?
+  The application server executes the application's business logic. It processes
+  dynamic requests forwarded by the web server, interacts with the database to
+  read or write data, and generates the appropriate response (e.g., HTML page or
+  API payload) to be returned through the web server to the user.
+
+What is the role of the database?
+  The database (MySQL) persistently stores and manages the application's data.
+  The application server queries it to retrieve, insert, update, or delete
+  records needed to fulfill user requests (e.g., user accounts, posts, products).
+
+What does the server use to communicate with the user's computer?
+  The server communicates with the user's computer using HTTP (Hypertext Transfer
+  Protocol) or HTTPS (HTTP Secure) over TCP/IP. HTTPS adds a TLS/SSL encryption
+  layer to secure the data in transit.
+
+
+ISSUES WITH THIS INFRASTRUCTURE
+---------------------------------
+
+1. Single Point of Failure (SPOF)
+   Every component (web server, application server, database) runs on a single
+   machine. If that server goes down due to hardware failure, OS crash, or any
+   other reason, the entire website becomes unavailable. There is no redundancy
+   or failover mechanism.
+
+2. Downtime During Maintenance
+   Deploying new code or applying updates typically requires restarting Nginx
+   and/or the application server. During this restart window, the website is
+   unavailable to users. There is no way to perform a rolling deployment or
+   redirect traffic to another server while maintenance is in progress.
+
+3. Cannot Scale with High Traffic
+   A single server has fixed CPU, RAM, and bandwidth resources. If traffic
+   spikes beyond the server's capacity, response times degrade and the server
+   can become unresponsive. There is no horizontal scaling (adding more servers)
+   or load balancing in place to distribute the load.
