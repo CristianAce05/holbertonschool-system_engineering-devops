@@ -1,0 +1,134 @@
+SECURED AND MONITORED WEB INFRASTRUCTURE
+==========================================
+
+INFRASTRUCTURE DESIGN
+----------------------
+
+User → Internet (HTTPS)
+         ↓
+    [ Firewall 1 ]          ← protects the load balancer
+         ↓
+ HAProxy Load Balancer      ← SSL certificate terminates here
+    (SSL/TLS termination)
+    [ Monitoring Client 1 ]
+         ↓
+    ┌────┴────┐
+    ↓         ↓
+[ Firewall 2 ]  [ Firewall 3 ]   ← one per server
+    ↓                 ↓
+ Server 1          Server 2
+ [ Nginx ]         [ Nginx ]
+ [ App Server ]    [ App Server ]
+ [ App Files ]     [ App Files ]
+ [ MySQL Primary ] [ MySQL Replica ]
+ [ Monitor Client 2 ] [ Monitor Client 3 ]
+
+
+ADDITIONAL ELEMENTS AND REASONS
+---------------------------------
+
+3 Firewalls:
+  One firewall is placed in front of the load balancer to filter all inbound
+  internet traffic before it reaches any part of the infrastructure. One
+  firewall is placed in front of each application server to control which
+  traffic is allowed between the load balancer and the servers, and to block
+  any direct access attempts from the internet. Firewalls enforce strict
+  allow/deny rules based on IP addresses, ports, and protocols, reducing the
+  attack surface at every layer.
+
+1 SSL Certificate:
+  An SSL/TLS certificate is installed on the load balancer to enable HTTPS for
+  www.foobar.com. This encrypts all traffic between the user's browser and the
+  load balancer, preventing eavesdropping, data tampering, and man-in-the-middle
+  attacks on data in transit (credentials, session tokens, personal information).
+
+3 Monitoring Clients:
+  One monitoring agent (data collector) is installed on the load balancer and
+  one on each server. Each agent continuously collects metrics (CPU, memory,
+  disk, network, application logs, request counts) and ships them to a
+  centralized monitoring service such as Sumo Logic, Datadog, or Prometheus.
+  This provides full-stack observability across every component.
+
+
+COMPONENT EXPLANATIONS
+-----------------------
+
+What are firewalls for?
+  Firewalls are network security devices (hardware or software) that monitor and
+  control incoming and outgoing network traffic based on predefined security
+  rules. They act as a barrier between trusted internal systems and untrusted
+  external networks. In this infrastructure, firewalls prevent unauthorized
+  access to the servers, block traffic on unused ports, and limit exposure to
+  known attack vectors such as port scanning or brute-force attempts.
+
+Why is traffic served over HTTPS?
+  HTTPS uses TLS to encrypt the data exchanged between the client and the server.
+  Without encryption (plain HTTP), any party on the network path (ISP, router,
+  attacker) can read or modify the data in transit. HTTPS ensures:
+  - Confidentiality: data cannot be read by third parties.
+  - Integrity: data cannot be altered in transit without detection.
+  - Authentication: the SSL certificate proves the server's identity to the
+    client, preventing impersonation.
+
+What is monitoring used for?
+  Monitoring is used to track the health, performance, and availability of the
+  infrastructure in real time. It enables:
+  - Proactive detection of failures before users are impacted.
+  - Alerting on-call engineers when thresholds are breached (e.g., CPU > 90%).
+  - Historical analysis of trends (traffic growth, slow queries, error rates).
+  - Capacity planning and debugging of incidents using collected logs and metrics.
+
+How does the monitoring tool collect data?
+  Each monitoring client (agent) installed on the servers continuously reads
+  system and application metrics from the OS, running processes, log files, and
+  exposed application endpoints. The agent ships this data at regular intervals
+  (e.g., every 10–60 seconds) to the centralized monitoring platform over a
+  secure HTTPS connection. The platform aggregates, stores, and visualizes the
+  data and triggers alerts when configured conditions are met.
+
+How to monitor web server QPS (Queries Per Second):
+  Configure the monitoring client on each server to read Nginx's access log or
+  enable Nginx's stub_status module, which exposes request count metrics at a
+  local endpoint (e.g., /nginx_status). The monitoring agent scrapes this
+  endpoint at regular intervals, calculates the delta between successive request
+  counts, and reports QPS to the monitoring platform. A dashboard and alert
+  threshold can then be configured for the desired QPS limit.
+
+
+ISSUES WITH THIS INFRASTRUCTURE
+---------------------------------
+
+1. Terminating SSL at the Load Balancer Level is an Issue
+
+   When SSL is terminated at the load balancer, traffic between the load
+   balancer and the backend servers travels in plain HTTP (unencrypted). If an
+   attacker gains access to the internal network (e.g., through a compromised
+   server or network tap), they can read all traffic flowing between the load
+   balancer and the application servers. Sensitive data is only protected on the
+   public internet leg of the journey, not end-to-end. The fix is to use SSL
+   passthrough or re-encrypt traffic from the load balancer to the servers
+   (end-to-end TLS).
+
+2. Only One MySQL Server Capable of Accepting Writes is an Issue
+
+   In a Primary-Replica setup, only the Primary node accepts write operations.
+   This creates a single point of failure for all write traffic: if the Primary
+   goes down, no data can be written until a Replica is manually or
+   automatically promoted. During that promotion window the application may be
+   partially or fully unavailable. Additionally, the Primary becomes a
+   performance bottleneck as write throughput increases since it cannot be
+   horizontally scaled.
+
+3. Servers with All the Same Components is a Problem
+
+   Running the web server, application server, and database on every node
+   creates several issues:
+   - Resource contention: the database and application server compete for the
+     same CPU, RAM, and disk I/O on each machine, degrading performance for both.
+   - Coupling: a problem in one component (e.g., a runaway database query) can
+     starve the web server on the same host, bringing down unrelated services.
+   - Harder to scale independently: if the database needs more resources but the
+     web tier does not, you cannot scale just the database layer without also
+     scaling the web and application layers.
+   - Larger attack surface per server: each server exposes every component,
+     increasing the potential impact of a single server compromise.
